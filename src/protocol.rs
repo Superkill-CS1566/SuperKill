@@ -44,6 +44,10 @@ pub enum ServerMessage {
         /// How many players are connected, so a client can show that it's
         /// waiting for an opponent.
         players: u8,
+        /// Each player's newest input that went into this state, indexed by
+        /// side. A client uses its own to tell which of its predicted inputs
+        /// the server has already applied.
+        last_input: [Option<u32>; 2],
         state: MatchState,
     },
 }

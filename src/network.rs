@@ -12,11 +12,21 @@ use crate::game::{GameState, Match};
 use crate::loading::despawn_with;
 use crate::player::{PendingInputs, PlayerSide};
 use crate::protocol::{ClientMessage, ServerMessage, INPUT_HISTORY, SERVER_PORT};
-use crate::sim::{Input, MatchState};
+use crate::sim::{FighterState, Input, MatchState, Terrain};
 
 // Online play. The server runs the match; this client sends its own inputs
-// and draws whatever state the server sends back. Local play doesn't use any
-// of this — it only switches on with --online.
+// and draws the state the server sends back. To keep the controls instant,
+// the client also predicts its own fighter, and corrects the guess whenever a
+// snapshot arrives. Local play doesn't use any of this — it only switches on
+// with --online.
+
+/// A correction bigger than this is a teleport — a respawn or a screen
+/// change — so the fighter jumps instead of easing into place.
+const MAX_SMOOTHED_CORRECTION: f32 = 100.0;
+/// How much of a correction is kept each tick while it eases out.
+const CORRECTION_KEEP: f32 = 0.6;
+/// Safety cap on remembered inputs, about two seconds' worth.
+const MAX_UNCONFIRMED: usize = 120;
 
 pub struct NetworkPlugin;
 
@@ -85,9 +95,36 @@ pub struct OnlineSession {
     /// The last few inputs sent, repeated in every packet.
     recent: VecDeque<Input>,
     /// The newest snapshot received but not yet shown.
-    newest: Option<(u32, MatchState)>,
+    newest: Option<Received>,
     /// The server tick of the snapshot on screen.
     shown_tick: u32,
+
+    /// This client's guess of where its own fighter is right now. None until
+    /// the first snapshot of a running match.
+    predicted: Option<FighterState>,
+    /// Inputs sent but not yet applied by the server, oldest first.
+    unconfirmed: VecDeque<(u32, Input)>,
+    /// How far the last corrections moved the fighter, still easing out.
+    correction: Vec2,
+}
+
+impl OnlineSession {
+    /// Which fighter this client controls, once the server has said.
+    pub fn side(&self) -> Option<PlayerSide> {
+        self.side
+    }
+
+    /// How many players the server last reported.
+    pub fn players(&self) -> u8 {
+        self.players
+    }
+}
+
+/// A snapshot waiting to be shown.
+struct Received {
+    tick: u32,
+    last_input: [Option<u32>; 2],
+    state: MatchState,
 }
 
 // stores channels used to communicate with the Tokio network thread
@@ -192,8 +229,9 @@ async fn send(socket: &UdpSocket, address: &str, message: &ClientMessage) {
 
 // ---------------------------------------------------------------- each tick
 
-// One tick of online play, on the same fixed clock local play uses: send this
-// client's input, then show the newest state the server has sent.
+// One tick of online play, on the same fixed clock local play uses: send
+// this client's input, predict its own fighter with it, and show the newest
+// state the server has sent — correcting the guess against it.
 fn online_tick(
     network: Option<Res<NetworkClient>>,
     mut session: ResMut<OnlineSession>,
@@ -207,31 +245,110 @@ fn online_tick(
     };
     receive(&network, &mut session);
 
-    // Input goes out every tick while connected, even from the menus — it
-    // doubles as the heartbeat that tells the server we're still here.
-    if session.side.is_some() {
-        let inputs = pending.take();
-        let playing =
-            *app_state.get() == AppState::InGame && *game_state.get() == GameState::Playing;
-        // only one person plays on each machine online, so either set of keys
-        // works. In a menu or paused, the fighter stands still.
-        let input = if playing {
-            either(inputs[0], inputs[1])
-        } else {
-            Input::default()
-        };
-        send_input(&network, &mut session, input);
+    let Some(side) = session.side else {
+        return; // not connected yet
+    };
+    let me = side.index();
+
+    // 1. read. Only one person plays on each machine online, so either set of
+    // keys works. In a menu or paused, the fighter stands still.
+    let inputs = pending.take();
+    let playing =
+        *app_state.get() == AppState::InGame && *game_state.get() == GameState::Playing;
+    let input = if playing {
+        either(inputs[0], inputs[1])
+    } else {
+        Input::default()
+    };
+
+    // 2. remember it until the server confirms it
+    let seq = session.next_seq;
+    session.unconfirmed.push_back((seq, input));
+    while session.unconfirmed.len() > MAX_UNCONFIRMED {
+        session.unconfirmed.pop_front();
     }
 
+    // 3. send it. Input goes out every tick while connected, even from the
+    // menus — it doubles as the heartbeat that tells the server we're here.
+    send_input(&network, &mut session, input);
+
+    let Some(mut game) = game else {
+        // not in a match: nothing to predict or draw
+        session.predicted = None;
+        session.correction = Vec2::ZERO;
+        return;
+    };
+
     // previous is kept for smooth drawing, exactly as in local play
-    if let Some(mut game) = game {
-        let current = game.state.clone();
-        game.previous = current;
-        if let Some((tick, state)) = session.newest.take() {
-            game.state = state;
-            session.shown_tick = tick;
+    let current = game.state.clone();
+    game.previous = current;
+
+    // 4. guess forward one tick with this input
+    if let Some(predicted) = &mut session.predicted {
+        predicted.step(&input, &game.terrain);
+    }
+
+    // a snapshot: take the server's word for everything, then rebuild the
+    // guess from it. This tick's input is already in unconfirmed, so the
+    // replay includes it — the step above is just the old guess, kept only
+    // to measure how far the correction moves the fighter.
+    if let Some(received) = session.newest.take() {
+        session.shown_tick = received.tick;
+        game.state = received.state;
+        reconcile(&mut session, &game.state, received.last_input[me], &game.terrain);
+    }
+
+    // 5. draw this client's fighter from the guess, easing out any recent
+    // correction. Only the drawn copy is offset — the guess itself stays exact.
+    if let Some(predicted) = &session.predicted {
+        let mut drawn = predicted.clone();
+        drawn.x += session.correction.x;
+        drawn.y += session.correction.y;
+        game.state.fighters[me] = drawn;
+    }
+    session.correction *= CORRECTION_KEEP;
+}
+
+// Rebuild the guess from the server's version of this client's fighter: drop
+// the inputs the server has used, then replay the ones it hasn't seen yet.
+fn reconcile(session: &mut OnlineSession, server: &MatchState, acked: Option<u32>, terrain: &Terrain) {
+    let Some(side) = session.side else {
+        return;
+    };
+
+    // Only predict while the server is actually running the match. Waiting
+    // for an opponent, or after a win, inputs don't move anyone.
+    if session.players < 2 || server.winner.is_some() {
+        session.predicted = None;
+        session.unconfirmed.clear();
+        session.correction = Vec2::ZERO;
+        return;
+    }
+
+    // where the old guess had the fighter, to measure the correction
+    let before = session.predicted.as_ref().map(|f| Vec2::new(f.x, f.y));
+
+    // 1. drop the inputs the server has used
+    session.unconfirmed.retain(|(seq, _)| acked.is_none_or(|a| *seq > a));
+
+    // 2. start from the server's version of this client's fighter
+    let mut fighter = server.fighter(side).clone();
+
+    // 3. replay the inputs it hasn't seen yet
+    for (_, input) in &session.unconfirmed {
+        fighter.step(input, terrain);
+    }
+
+    // 4. how far that moved the fighter, so the drawing can ease it out;
+    // teleports skip the blend and just jump
+    if let Some(before) = before {
+        session.correction += before - Vec2::new(fighter.x, fighter.y);
+        if session.correction.length() > MAX_SMOOTHED_CORRECTION {
+            session.correction = Vec2::ZERO;
         }
     }
+
+    session.predicted = Some(fighter);
 }
 
 fn receive(network: &NetworkClient, session: &mut OnlineSession) {
@@ -258,16 +375,21 @@ fn receive(network: &NetworkClient, session: &mut OnlineSession) {
             ServerMessage::Snapshot {
                 server_tick,
                 players,
+                last_input,
                 state,
             } => {
                 session.players = players;
                 // UDP can deliver out of order — keep only the newest
                 let newest_so_far = match &session.newest {
-                    Some((tick, _)) => *tick,
+                    Some(received) => received.tick,
                     None => session.shown_tick,
                 };
                 if server_tick > newest_so_far {
-                    session.newest = Some((server_tick, state));
+                    session.newest = Some(Received {
+                        tick: server_tick,
+                        last_input,
+                        state,
+                    });
                 }
             }
         }
