@@ -45,6 +45,10 @@ async fn main() -> io::Result<()> {
     let mut clients: HashMap<SocketAddr, Client> = HashMap::new();
     let mut server_tick: u32 = 0;
     let mut ticks_since_win: u32 = 0;
+    // each player's newest input that has gone into a step — recorded when a
+    // step uses the inputs, not when they arrive, since the match doesn't run
+    // while waiting for a second player
+    let mut last_applied: [Option<u32>; 2] = [None, None];
 
     let mut ticker = interval(Duration::from_secs_f32(TICK_SECONDS));
     let mut buffer = [0u8; 2048];
@@ -94,6 +98,10 @@ async fn main() -> io::Result<()> {
                     } else {
                         game.step(pending, &terrain);
                         clear_presses(&mut pending);
+                        // every input received so far went into that step
+                        for client in clients.values() {
+                            last_applied[client.side.index()] = client.last_seq;
+                        }
                     }
                 }
 
@@ -101,6 +109,7 @@ async fn main() -> io::Result<()> {
                 let snapshot = ServerMessage::Snapshot {
                     server_tick,
                     players: clients.len() as u8,
+                    last_input: last_applied,
                     state: game.clone(),
                 };
                 broadcast(&socket, &clients, &snapshot).await;
@@ -147,6 +156,9 @@ async fn main() -> io::Result<()> {
                             last_heard: Instant::now(),
                             last_seq: None,
                         });
+                        // a new game numbers its inputs from 0, so forget the
+                        // last player's numbers for this side
+                        last_applied[side.index()] = None;
                         println!("{} joined from {address} ({}/2)", side.label(), clients.len());
                         send(&socket, address, &ServerMessage::Connected { side }).await;
                         broadcast(&socket, &clients, &ServerMessage::PlayerJoined { side }).await;
