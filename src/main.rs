@@ -17,6 +17,7 @@ use superkill::weapon::WeaponPlugin;
 use superkill::animation::AnimationPlugin;
 use superkill::level_select::LevelSelectPlugin;
 use superkill::health_visuals::HealthVisualsPlugin;
+use superkill::autoscroll_hud::LivesHudPlugin;
 
 fn main() {
     App::new()
@@ -44,5 +45,6 @@ fn main() {
         .add_plugins(ProcGenPlugin)
         .add_plugins(RecursiveTestPlugin)
         .add_plugins(LevelSelectPlugin)
+        .add_plugins(LivesHudPlugin)
         .run();
 }
