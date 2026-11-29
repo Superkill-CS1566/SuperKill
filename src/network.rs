@@ -11,7 +11,7 @@ use crate::common::AppState;
 use crate::game::{GameState, Match};
 use crate::loading::despawn_with;
 use crate::player::{PendingInputs, PlayerSide};
-use crate::protocol::{ClientMessage, ServerMessage, INPUT_HISTORY, SERVER_PORT};
+use crate::protocol::{ClientMessage, ServerMessage, INPUT_HISTORY, SERVER_PORT, TimedInput};
 use crate::sim::{FighterState, Input, MatchState, Terrain};
 
 // Online play. The server runs the match; this client sends its own inputs
@@ -93,7 +93,7 @@ pub struct OnlineSession {
     /// Number of the next input to send.
     next_seq: u32,
     /// The last few inputs sent, repeated in every packet.
-    recent: VecDeque<Input>,
+    recent: VecDeque<TimedInput>,
     /// The newest snapshot received but not yet shown.
     newest: Option<Received>,
     /// The server tick of the snapshot on screen.
@@ -398,7 +398,11 @@ fn receive(network: &NetworkClient, session: &mut OnlineSession) {
 
 // Each packet repeats the last few inputs, so a press survives a lost packet.
 fn send_input(network: &NetworkClient, session: &mut OnlineSession, input: Input) {
-    session.recent.push_back(input);
+    // Preserve the original view tick when this input is repeated in later packets.
+    session.recent.push_back(TimedInput {
+        input,
+        seen_tick: session.shown_tick,
+    });
     while session.recent.len() > INPUT_HISTORY {
         session.recent.pop_front();
     }

@@ -5,7 +5,7 @@
 //! resulting state. There's no Bevy here: the rules come straight from the
 //! library's simulation.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
@@ -15,7 +15,7 @@ use tokio::net::UdpSocket;
 use tokio::time::interval;
 
 use superkill::protocol::{ClientMessage, ServerMessage, ONLINE_LEVEL, SERVER_PORT};
-use superkill::sim::{Input, MatchState, ScrollMode, PlayerSide, Terrain, DEFAULT_SEED, TICK_SECONDS};
+use superkill::sim::{FighterState, Input, MatchState, ScrollMode, PlayerSide, Terrain, DEFAULT_SEED, TICK_SECONDS};
 
 /// A client silent this long has their fighter stand still, so a stalled
 /// connection doesn't leave them running in one direction.
@@ -24,6 +24,15 @@ const INPUT_TIMEOUT: Duration = Duration::from_millis(250);
 const DISCONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long the final state stays up after a win before a new match starts.
 const RESTART_DELAY_TICKS: u32 = 180;
+/// Limit melee rewind to nine server ticks, or 150 ms at 60 Hz.
+const MAX_REWIND_TICKS: u32 = 9;
+
+/// Store only the state needed to check past melee targets.
+struct HistoryFrame {
+    server_tick: u32,
+    screen: usize,
+    fighters: [FighterState; 2],
+}
 
 struct Client {
     side: PlayerSide,
@@ -49,6 +58,9 @@ async fn main() -> io::Result<()> {
     // step uses the inputs, not when they arrive, since the match doesn't run
     // while waiting for a second player
     let mut last_applied: [Option<u32>; 2] = [None, None];
+    // Keep recent snapshots and the original view tick of each pending attack press.
+    let mut history: VecDeque<HistoryFrame> = VecDeque::new();
+    let mut pending_attack_tick: [Option<u32>; 2] = [None, None];
 
     let mut ticker = interval(Duration::from_secs_f32(TICK_SECONDS));
     let mut buffer = [0u8; 2048];
@@ -72,6 +84,8 @@ async fn main() -> io::Result<()> {
                     broadcast(&socket, &clients, &ServerMessage::PlayerLeft { side }).await;
                     // the match can't go on one-sided; start over once they're replaced
                     game = MatchState::new(ScrollMode::Free);
+                    history.clear();
+                    pending_attack_tick = [None, None];
                     pending = [Input::default(); 2];
                     ticks_since_win = 0;
                 }
@@ -80,6 +94,7 @@ async fn main() -> io::Result<()> {
                 for client in clients.values() {
                     if now.duration_since(client.last_heard) > INPUT_TIMEOUT {
                         pending[client.side.index()] = Input::default();
+                        pending_attack_tick[client.side.index()] = None;
                     }
                 }
 
@@ -93,10 +108,32 @@ async fn main() -> io::Result<()> {
                         if ticks_since_win >= RESTART_DELAY_TICKS {
                             println!("Starting a new match");
                             game = MatchState::new(ScrollMode::Free);
+                            history.clear();
+                            pending_attack_tick = [None, None];
                             ticks_since_win = 0;
                         }
                     } else {
-                        game.step(pending, &terrain);
+                        // Choose each new attack's past target before advancing the live match.
+                        let rewound = std::array::from_fn(|attacker| {
+                            historical_target(
+                                &history,
+                                &game,
+                                pending_attack_tick[attacker],
+                                server_tick,
+                                attacker,
+                            )
+                        });
+                        let health_before = [game.fighters[0].health, game.fighters[1].health];
+
+                        game.step_with_melee_rewind(pending, &terrain, rewound);
+
+                        // A respawn or screen transition starts a new history window.
+                        if game.screen_changed_this_tick
+                            || (0..2).any(|i| game.fighters[i].health > health_before[i])
+                        {
+                            history.clear();
+                        }
+                        pending_attack_tick = [None, None];
                         clear_presses(&mut pending);
                         // every input received so far went into that step
                         for client in clients.values() {
@@ -106,6 +143,18 @@ async fn main() -> io::Result<()> {
                 }
 
                 server_tick += 1;
+                // Save the exact state identified by the tick in the outgoing snapshot.
+                if clients.len() == 2 {
+                    history.push_back(HistoryFrame {
+                        server_tick,
+                        screen: game.current_screen,
+                        fighters: game.fighters.clone(),
+                    });
+                    while history.len() > MAX_REWIND_TICKS as usize + 1 {
+                        history.pop_front();
+                    }
+                }
+
                 let snapshot = ServerMessage::Snapshot {
                     server_tick,
                     players: clients.len() as u8,
@@ -167,6 +216,8 @@ async fn main() -> io::Result<()> {
                         if clients.len() == 2 {
                             println!("Both players here — starting the match");
                             game = MatchState::new(ScrollMode::Free);
+                            history.clear();
+                            pending_attack_tick = [None, None];
                             pending = [Input::default(); 2];
                             ticks_since_win = 0;
                         }
@@ -192,7 +243,12 @@ async fn main() -> io::Result<()> {
                             if client.last_seq.is_some_and(|last| input_seq <= last) {
                                 continue;
                             }
-                            merge(&mut pending[client.side.index()], input);
+                            // Remember the first new attack press and its original view tick.
+                            let side = client.side.index();
+                            if input.input.attack && !pending[side].attack {
+                                pending_attack_tick[side] = Some(input.seen_tick);
+                            }
+                            merge(&mut pending[side], &input.input);
                             client.last_seq = Some(input_seq);
                         }
                     }
@@ -227,6 +283,27 @@ fn clear_presses(pending: &mut [Input; 2]) {
         input.block = false;
         input.throw = false;
     }
+}
+
+// Return a past defender only for a recent tick on the current screen.
+fn historical_target(
+    history: &VecDeque<HistoryFrame>,
+    game: &MatchState,
+    seen_tick: Option<u32>,
+    server_tick: u32,
+    attacker: usize,
+) -> Option<FighterState> {
+    let seen_tick = seen_tick?;
+    if seen_tick > server_tick || server_tick - seen_tick > MAX_REWIND_TICKS {
+        return None;
+    }
+
+    history
+        .iter()
+        .find(|frame| {
+            frame.server_tick == seen_tick && frame.screen == game.current_screen
+        })
+        .map(|frame| frame.fighters[1 - attacker].clone())
 }
 
 async fn send(socket: &UdpSocket, address: SocketAddr, message: &ServerMessage) {
