@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::combat::Kill;
-use super::fighter::{PlayerSide, Rect, PLAYER_WIDTH};
+use super::fighter::{FighterState, PlayerSide, Rect, PLAYER_WIDTH};
 use super::terrain::Terrain;
 use super::{ticks, Input, MatchState, LEVEL_LEN, TICK_SECONDS};
 
@@ -44,6 +44,9 @@ pub struct ThrownSword {
     pub remaining: f32,
     /// None while flying; ticks since it struck something once it has.
     pub impact_ticks: Option<u16>,
+    // Keep this server-only offset while the sword is in flight.
+    #[serde(skip)]
+    pub rewind_ticks: u32,
 }
 
 impl ThrownSword {
@@ -80,12 +83,22 @@ pub struct GroundWeapon {
 
 /// Move every sword, strike whatever they hit, launch swords released this
 /// tick, and let empty-handed fighters pick one up.
-pub fn step(state: &mut MatchState, inputs: &[Input; 2], terrain: &Terrain, kills: &mut Vec<Kill>) {
+pub fn step(
+    state: &mut MatchState,
+    inputs: &[Input; 2],
+    terrain: &Terrain,
+    kills: &mut Vec<Kill>,
+    rewound_targets: &[(u32, FighterState)],
+) {
     // swords already out first; any thrown this tick start moving next tick
     let swords = std::mem::take(&mut state.swords);
     let mut still_out = Vec::new();
     for mut sword in swords {
-        if advance_sword(&mut sword, state, terrain, kills) {
+        let past_target = rewound_targets
+            .iter()
+            .find(|(id, _)| *id == sword.id)
+            .map(|(_, fighter)| fighter);
+        if advance_sword(&mut sword, state, terrain, past_target, kills) {
             still_out.push(sword);
         }
     }
@@ -100,6 +113,7 @@ fn advance_sword(
     sword: &mut ThrownSword,
     state: &mut MatchState,
     terrain: &Terrain,
+    past_target: Option<&FighterState>,
     kills: &mut Vec<Kill>,
 ) -> bool {
     // Plays its impact frames where it struck, then leaves a weapon behind.
@@ -162,28 +176,37 @@ fn advance_sword(
         return false;
     }
 
-    strike_fighter(sword, state, kills);
+    strike_fighter(sword, state, past_target, kills);
     true
 }
 
-// A thrown sword kills outright, unless it's blocked.
-fn strike_fighter(sword: &mut ThrownSword, state: &MatchState, kills: &mut Vec<Kill>) {
+// Check a sword against the past defender while honoring a current block too.
+fn strike_fighter(
+    sword: &mut ThrownSword,
+    state: &MatchState,
+    past_target: Option<&FighterState>,
+    kills: &mut Vec<Kill>,
+) {
     let hitbox = sword.hitbox();
 
-    for target in &state.fighters {
-        if target.side == sword.owner || target.is_dead() {
-            continue;
-        }
-        if !hitbox.overlaps(&target.body()) {
+    for current in &state.fighters {
+        if current.side == sword.owner || current.is_dead() {
             continue;
         }
 
-        // the sword arrives from the opposite side to the way it's travelling,
-        // so it's coming at the defender's front if it moves against their facing
-        let from_front = sword.direction * target.facing < 0.0;
-        if !(target.blocking && from_front) {
+        let target = past_target
+            .filter(|past| past.side == current.side)
+            .unwrap_or(current);
+        if target.is_dead() || !hitbox.overlaps(&target.body()) {
+            continue;
+        }
+
+        // A block at either checked time can stop the sword from the front.
+        let blocked_then = target.blocking && sword.direction * target.facing < 0.0;
+        let blocked_now = current.blocking && sword.direction * current.facing < 0.0;
+        if !(blocked_then || blocked_now) {
             kills.push(Kill {
-                victim: target.side,
+                victim: current.side,
                 killer: sword.owner,
                 killer_x: hitbox.x,
             });
@@ -217,7 +240,9 @@ fn launch_thrown_swords(state: &mut MatchState) {
             direction,
             remaining: MAX_THROW_DISTANCE,
             impact_ticks: None,
+            rewind_ticks: state.throw_rewind_ticks[index],
         });
+        state.throw_rewind_ticks[index] = 0;
     }
 }
 

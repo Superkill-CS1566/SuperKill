@@ -18,6 +18,13 @@ pub const ONLINE_LEVEL: TerrainKind = TerrainKind::Noise;
 /// if a packet or two goes missing.
 pub const INPUT_HISTORY: usize = 3;
 
+// keep an input paired with the server state the player had seen when pressing it.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy)]
+pub struct TimedInput {
+    pub input: Input,
+    pub seen_tick: u32,
+}
+
 // messages that a client sends to the server
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub enum ClientMessage {
@@ -25,7 +32,7 @@ pub enum ClientMessage {
     Connect,
     /// This client's most recent inputs, oldest first. The last one is input
     /// number `seq`, and the ones before it count back from there.
-    Input { seq: u32, inputs: Vec<Input> },
+    Input { seq: u32, inputs: Vec<TimedInput> },
 }
 
 // messages that the server sends to clients
