@@ -24,7 +24,7 @@ const INPUT_TIMEOUT: Duration = Duration::from_millis(250);
 const DISCONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long the final state stays up after a win before a new match starts.
 const RESTART_DELAY_TICKS: u32 = 180;
-/// Limit melee rewind to nine server ticks, or 150 ms at 60 Hz.
+/// Limit combat rewind to nine server ticks, or 150 ms at 60 Hz.
 const MAX_REWIND_TICKS: u32 = 9;
 
 /// Store only the state needed to check past melee targets.
@@ -61,6 +61,8 @@ async fn main() -> io::Result<()> {
     // Keep recent snapshots and the original view tick of each pending attack press.
     let mut history: VecDeque<HistoryFrame> = VecDeque::new();
     let mut pending_attack_tick: [Option<u32>; 2] = [None, None];
+    // Remember the view tick of a pending throw until its wind-up starts.
+    let mut pending_throw_tick: [Option<u32>; 2] = [None, None];
 
     let mut ticker = interval(Duration::from_secs_f32(TICK_SECONDS));
     let mut buffer = [0u8; 2048];
@@ -86,6 +88,7 @@ async fn main() -> io::Result<()> {
                     game = MatchState::new(ScrollMode::Free);
                     history.clear();
                     pending_attack_tick = [None, None];
+                    pending_throw_tick = [None, None];
                     pending = [Input::default(); 2];
                     ticks_since_win = 0;
                 }
@@ -95,6 +98,7 @@ async fn main() -> io::Result<()> {
                     if now.duration_since(client.last_heard) > INPUT_TIMEOUT {
                         pending[client.side.index()] = Input::default();
                         pending_attack_tick[client.side.index()] = None;
+                        pending_throw_tick[client.side.index()] = None;
                     }
                 }
 
@@ -110,6 +114,7 @@ async fn main() -> io::Result<()> {
                             game = MatchState::new(ScrollMode::Free);
                             history.clear();
                             pending_attack_tick = [None, None];
+                            pending_throw_tick = [None, None];
                             ticks_since_win = 0;
                         }
                     } else {
@@ -123,17 +128,61 @@ async fn main() -> io::Result<()> {
                                 attacker,
                             )
                         });
+                        // Match each flying sword to the defender state at its delayed flight tick.
+                        let rewound_swords: Vec<(u32, FighterState)> = game
+                            .swords
+                            .iter()
+                            .filter_map(|sword| {
+                                if sword.rewind_ticks == 0 {
+                                    return None;
+                                }
+                                let target_tick = server_tick
+                                    .checked_add(1)?
+                                    .checked_sub(sword.rewind_ticks)?;
+                                let defender = historical_target(
+                                    &history,
+                                    &game,
+                                    Some(target_tick),
+                                    server_tick,
+                                    sword.owner.index(),
+                                )?;
+                                Some((sword.id, defender))
+                            })
+                            .collect();
+                        let throwing_before = [
+                            game.fighters[0].throw_ticks.is_some(),
+                            game.fighters[1].throw_ticks.is_some(),
+                        ];
                         let health_before = [game.fighters[0].health, game.fighters[1].health];
 
-                        game.step_with_melee_rewind(pending, &terrain, rewound);
+                        game.step_with_combat_rewind(pending, &terrain, rewound, &rewound_swords);
+
+                        // Save the input delay only when a throw actually starts.
+                        for index in 0..2 {
+                            if pending[index].throw
+                                && !throwing_before[index]
+                                && game.fighters[index].throw_ticks.is_some()
+                            {
+                                game.throw_rewind_ticks[index] = pending_throw_tick[index]
+                                    .and_then(|seen| server_tick.checked_sub(seen))
+                                    .filter(|delay| *delay <= MAX_REWIND_TICKS)
+                                    .unwrap_or(0);
+                            }
+                        }
 
                         // A respawn or screen transition starts a new history window.
                         if game.screen_changed_this_tick
                             || (0..2).any(|i| game.fighters[i].health > health_before[i])
                         {
                             history.clear();
+                            // Old swords cannot use history from a new life or screen.
+                            game.throw_rewind_ticks = [0; 2];
+                            for sword in &mut game.swords {
+                                sword.rewind_ticks = 0;
+                            }
                         }
                         pending_attack_tick = [None, None];
+                        pending_throw_tick = [None, None];
                         clear_presses(&mut pending);
                         // every input received so far went into that step
                         for client in clients.values() {
@@ -218,6 +267,7 @@ async fn main() -> io::Result<()> {
                             game = MatchState::new(ScrollMode::Free);
                             history.clear();
                             pending_attack_tick = [None, None];
+                            pending_throw_tick = [None, None];
                             pending = [Input::default(); 2];
                             ticks_since_win = 0;
                         }
@@ -247,6 +297,10 @@ async fn main() -> io::Result<()> {
                             let side = client.side.index();
                             if input.input.attack && !pending[side].attack {
                                 pending_attack_tick[side] = Some(input.seen_tick);
+                            }
+                            // Keep the first new throw press paired with its original view tick.
+                            if input.input.throw && !pending[side].throw {
+                                pending_throw_tick[side] = Some(input.seen_tick);
                             }
                             merge(&mut pending[side], &input.input);
                             client.last_seq = Some(input_seq);

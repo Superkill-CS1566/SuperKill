@@ -88,6 +88,10 @@ pub struct MatchState {
     pub arena_center: f32,
     pub winner: Option<PlayerSide>,
 
+    // Carry the server's measured delay through a throw's wind-up.
+    #[serde(skip)]
+    pub throw_rewind_ticks: [u32; 2],
+
     /// Gives swords and ground weapons stable ids, so the view — and later the
     /// network — can tell which one is which from tick to tick.
     next_object_id: u32,
@@ -113,6 +117,7 @@ impl MatchState {
             screen_changed_this_tick: false,
             arena_center: 0.0,
             winner: None,
+            throw_rewind_ticks: [0; 2],
             next_object_id: 0,
         }
     }
@@ -130,12 +135,23 @@ impl MatchState {
         self.step_with_melee_rewind(inputs, terrain, [None, None]);
     }
 
-    // Use a past defender only for a melee attack that begins on this step.
+    // Preserve the melee-only entry point for existing callers.
     pub fn step_with_melee_rewind(
         &mut self,
         inputs: [Input; 2],
         terrain: &Terrain,
         rewound_defenders: [Option<FighterState>; 2],
+    ) {
+        self.step_with_combat_rewind(inputs, terrain, rewound_defenders, &[]);
+    }
+
+    // Check new melee attacks and flying swords against selected past defenders.
+    pub fn step_with_combat_rewind(
+        &mut self,
+        inputs: [Input; 2],
+        terrain: &Terrain,
+        rewound_defenders: [Option<FighterState>; 2],
+        rewound_sword_targets: &[(u32, FighterState)],
     ) {
         if self.is_over() {
             return;
@@ -165,7 +181,7 @@ impl MatchState {
         // Resolve combat and arena changes against the current authoritative match.
         let mut kills = Vec::new();
         combat::resolve_melee(&mut self.fighters, &mut kills, melee_targets);
-        weapons::step(self, &inputs, terrain, &mut kills);
+        weapons::step(self, &inputs, terrain, &mut kills, rewound_sword_targets);
         arena::step(self, &kills);
     }
 
