@@ -8,6 +8,7 @@
 pub mod arena;
 pub mod combat;
 pub mod fighter;
+pub mod npc;
 pub mod terrain;
 pub mod weapons;
 
@@ -16,8 +17,10 @@ use serde::{Deserialize, Serialize};
 pub use arena::{ARENA_WIDTH, SCREEN_COUNT, START_SCREEN, STARTING_LIVES};
 pub use combat::Kill;
 pub use fighter::{AttackType, Death, FighterState, PlayerSide, Rect};
-pub use terrain::{Block, Terrain, TerrainKind, DEFAULT_SEED};
+pub use terrain::{Block, DEFAULT_SEED, Terrain, TerrainKind};
 pub use weapons::{GroundWeapon, ThrownSword};
+
+use crate::sim::npc::NpcState;
 
 /// The fixed timestep every rule advances by. The server and the client both
 /// step at exactly this rate, so the same inputs always give the same result.
@@ -33,6 +36,9 @@ pub const fn ticks(seconds: f32) -> u16 {
 pub const LEVEL_LEN: f32 = 1920.0;
 pub const GROUND_Y: f32 = -300.0; // center of the ground platform
 pub const GROUND_THICKNESS: f32 = 60.0;
+
+const NPC_SPAWN_X: f32 = 800.0;
+const NPC_SCREEN_MARGIN: f32 = 0.0;
 
 /// What one fighter's controls are doing this tick.
 ///
@@ -53,8 +59,8 @@ pub struct Input {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum ScrollMode {
     #[default]
-    Free,        // existing behavior: arena follows the fighters
-    Autoscroll,  // arena drifts toward the non-holder's goal
+    Free, // existing behavior: arena follows the fighters
+    Autoscroll, // arena drifts toward the non-holder's goal
 }
 
 /// Everything about a match that changes while it's played.
@@ -77,7 +83,7 @@ pub struct MatchState {
     // AutoScoller parameters
     pub scroll_mode: ScrollMode,
     pub scroll_heading: f32,
-    pub lives: [u8; 2],                   // indexed by PlayerSide::index()
+    pub lives: [u8; 2], // indexed by PlayerSide::index()
     pub scroll_winner: Option<PlayerSide>,
     pub finish_x: Option<f32>,
     /// True for the one tick a screen transition happens. It's the respawn
@@ -87,6 +93,7 @@ pub struct MatchState {
     /// edge and respawns measure from.
     pub arena_center: f32,
     pub winner: Option<PlayerSide>,
+    pub npc: NpcState,
 
     /// Gives swords and ground weapons stable ids, so the view — and later the
     /// network — can tell which one is which from tick to tick.
@@ -113,6 +120,7 @@ impl MatchState {
             screen_changed_this_tick: false,
             arena_center: 0.0,
             winner: None,
+            npc: NpcState::at(NPC_SPAWN_X),
             next_object_id: 0,
         }
     }
@@ -134,6 +142,11 @@ impl MatchState {
         self.tick += 1;
         self.screen_changed_this_tick = false;
 
+        // put the NPC on the ground the first time we have the terrain
+        if self.tick == 1 {
+            self.npc.settle(terrain);
+        }
+
         // 1. each fighter, from their own input alone
         for index in 0..2 {
             self.fighters[index].step(&inputs[index], terrain);
@@ -141,6 +154,15 @@ impl MatchState {
 
         // 2. everything between fighters, collecting kills as they happen
         let mut kills = Vec::new();
+
+        let half_screen = ARENA_WIDTH / 2.0 + NPC_SCREEN_MARGIN;
+        self.npc.step(
+            terrain,
+            self.arena_center - half_screen,
+            self.arena_center + half_screen,
+        );
+        npc::resolve_npc_combat(&mut self.npc, &mut self.fighters);
+
         combat::resolve_melee(&mut self.fighters, &mut kills);
         weapons::step(self, &inputs, terrain, &mut kills);
 

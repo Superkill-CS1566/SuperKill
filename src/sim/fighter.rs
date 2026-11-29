@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::terrain::Terrain;
-use super::{ticks, Input, GROUND_THICKNESS, GROUND_Y, LEVEL_LEN, TICK_SECONDS};
+use super::{GROUND_THICKNESS, GROUND_Y, Input, LEVEL_LEN, TICK_SECONDS, ticks};
 
 // ---------------------------------------------------------------- body
 
@@ -226,6 +226,8 @@ pub struct FighterState {
     pub attack_has_hit: bool,
     pub attack_cooldown: u16,
 
+    pub knockback_vx: f32,
+
     pub blocking: bool,
     pub block_ticks: u16,
     pub block_cooldown: u16,
@@ -266,6 +268,7 @@ impl FighterState {
             attack_armed: true,
             attack_has_hit: false,
             attack_cooldown: 0,
+            knockback_vx: 0.,
             blocking: false,
             block_ticks: 0,
             block_cooldown: BLOCK_COOLDOWN_SPAWN_TICKS,
@@ -463,6 +466,13 @@ impl FighterState {
             self.landing_lag = DROP_LANDING_LAG_TICKS;
         }
 
+        self.vx += self.knockback_vx;
+        self.knockback_vx = if self.knockback_vx.abs() < 5.0 {
+            0.0
+        } else {
+            self.knockback_vx * 0.92
+        };
+
         self.advance_throw();
     }
 
@@ -581,10 +591,8 @@ impl FighterState {
         }
 
         for block in &terrain.blocks {
-            let overlaps_x =
-                (new_x - half_w) <= block.right() && (new_x + half_w) >= block.left();
-            let overlaps_y =
-                (self.y - half_h) < block.top() && (self.y + half_h) > block.bottom();
+            let overlaps_x = (new_x - half_w) <= block.right() && (new_x + half_w) >= block.left();
+            let overlaps_y = (self.y - half_h) < block.top() && (self.y + half_h) > block.bottom();
 
             if overlaps_x && overlaps_y {
                 if self.x < block.x {
@@ -604,8 +612,7 @@ impl FighterState {
         for block in &terrain.blocks {
             let overlaps_x =
                 (self.x - half_w) <= block.right() && (self.x + half_w) >= block.left();
-            let overlaps_y =
-                (new_y - half_h) <= block.top() && (new_y + half_h) >= block.bottom();
+            let overlaps_y = (new_y - half_h) <= block.top() && (new_y + half_h) >= block.bottom();
 
             if overlaps_x && overlaps_y {
                 if self.vy <= 0.0 && self.y >= block.y {
@@ -633,6 +640,15 @@ impl FighterState {
         }
         self.y = new_y;
     }
+    // new method
+    pub fn knock_back(&mut self, dir: f32) {
+        self.hitstun = HITSTUN_TICKS;
+        self.knockback_vx = dir * 420.0;
+        self.attack = None;
+        self.blocking = false;
+        self.throw_ticks = None;
+        self.dropping = false;
+    }
 }
 
 // ---------------------------------------------------------------- tests
@@ -641,8 +657,8 @@ impl FighterState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sim::terrain::Block;
     use crate::sim::DEFAULT_SEED;
+    use crate::sim::terrain::Block;
 
     fn run(fighter: &mut FighterState, input: Input, terrain: &Terrain, ticks: usize) {
         for _ in 0..ticks {
@@ -673,7 +689,10 @@ mod tests {
         let mut fighter = landed(PlayerSide::Left, &terrain);
         let start = fighter.x;
 
-        let right = Input { right: true, ..Input::default() };
+        let right = Input {
+            right: true,
+            ..Input::default()
+        };
         run(&mut fighter, right, &terrain, 60); // one second
 
         assert!((fighter.x - start - PLAYER_SPEED).abs() < 1.0);
@@ -685,7 +704,13 @@ mod tests {
         let terrain = Terrain::flat();
         let mut fighter = landed(PlayerSide::Left, &terrain);
 
-        fighter.step(&Input { jump: true, ..Input::default() }, &terrain);
+        fighter.step(
+            &Input {
+                jump: true,
+                ..Input::default()
+            },
+            &terrain,
+        );
         assert!(!fighter.grounded);
 
         run(&mut fighter, Input::default(), &terrain, 120);
@@ -698,7 +723,13 @@ mod tests {
         let mut fighter = landed(PlayerSide::Left, &terrain);
         let feet_standing = fighter.y - fighter.height() / 2.0;
 
-        fighter.step(&Input { crouch: true, ..Input::default() }, &terrain);
+        fighter.step(
+            &Input {
+                crouch: true,
+                ..Input::default()
+            },
+            &terrain,
+        );
         let feet_crouching = fighter.y - fighter.height() / 2.0;
 
         assert!(fighter.crouching);
@@ -710,7 +741,13 @@ mod tests {
         let terrain = Terrain::flat();
         let mut fighter = landed(PlayerSide::Left, &terrain);
 
-        fighter.step(&Input { throw: true, ..Input::default() }, &terrain);
+        fighter.step(
+            &Input {
+                throw: true,
+                ..Input::default()
+            },
+            &terrain,
+        );
         let mut released_on = None;
         for tick in 1..=30 {
             fighter.step(&Input::default(), &terrain);
@@ -729,9 +766,21 @@ mod tests {
         let terrain = Terrain::flat();
         let mut fighter = landed(PlayerSide::Left, &terrain);
 
-        fighter.step(&Input { jump: true, ..Input::default() }, &terrain);
+        fighter.step(
+            &Input {
+                jump: true,
+                ..Input::default()
+            },
+            &terrain,
+        );
         run(&mut fighter, Input::default(), &terrain, 15); // enough airtime
-        fighter.step(&Input { attack: true, ..Input::default() }, &terrain);
+        fighter.step(
+            &Input {
+                attack: true,
+                ..Input::default()
+            },
+            &terrain,
+        );
         assert!(fighter.dropping);
         assert_eq!(fighter.attack, Some(AttackType::Jumping));
 
@@ -747,7 +796,11 @@ mod tests {
     fn every_test_platform_is_reachable_from_both_sides() {
         let ground_top = GROUND_Y + GROUND_THICKNESS / 2.0;
         // (center x, width, height above the ground)
-        let platforms = [(-360.0, 160.0, 50.0), (0.0, 200.0, 65.0), (360.0, 180.0, 80.0)];
+        let platforms = [
+            (-360.0, 160.0, 50.0),
+            (0.0, 200.0, 65.0),
+            (360.0, 180.0, 80.0),
+        ];
 
         let mut blocks = vec![Block {
             x: 0.0,
@@ -763,7 +816,10 @@ mod tests {
                 height,
             });
         }
-        let terrain = Terrain { blocks, ..Default::default() };
+        let terrain = Terrain {
+            blocks,
+            ..Default::default()
+        };
 
         for &(x, width, height) in &platforms {
             for direction in [1.0, -1.0] {
@@ -777,7 +833,10 @@ mod tests {
                     right: direction > 0.0,
                     ..Input::default()
                 };
-                let running_jump = Input { jump: true, ..running };
+                let running_jump = Input {
+                    jump: true,
+                    ..running
+                };
 
                 // two seconds to land, as the old test allowed
                 let mut landed = false;
@@ -788,7 +847,9 @@ mod tests {
                     let feet = fighter.y - fighter.height() / 2.0;
                     let fully_on_top =
                         (fighter.x - x).abs() + PLAYER_WIDTH / 2.0 < width / 2.0 - 1.0;
-                    if fighter.grounded && fully_on_top && (feet - (ground_top + height)).abs() < 0.5
+                    if fighter.grounded
+                        && fully_on_top
+                        && (feet - (ground_top + height)).abs() < 0.5
                     {
                         landed = true;
                         break;
@@ -807,8 +868,15 @@ mod tests {
     #[test]
     fn replaying_the_same_inputs_gives_the_same_state() {
         let terrain = Terrain::noise(DEFAULT_SEED);
-        let right = Input { right: true, ..Input::default() };
-        let jump = Input { jump: true, right: true, ..Input::default() };
+        let right = Input {
+            right: true,
+            ..Input::default()
+        };
+        let jump = Input {
+            jump: true,
+            right: true,
+            ..Input::default()
+        };
         let inputs = [right, right, jump, right, right, right, right, right];
 
         let mut original = FighterState::new(PlayerSide::Left);
