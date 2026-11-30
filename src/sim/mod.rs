@@ -38,7 +38,7 @@ pub const GROUND_Y: f32 = -300.0; // center of the ground platform
 pub const GROUND_THICKNESS: f32 = 60.0;
 
 const NPC_SPAWN_X: f32 = 800.0;
-const NPC_SCREEN_MARGIN: f32 = 0.0;
+const NPC_SCREEN_MARGIN: f32 = 50.0;
 
 /// What one fighter's controls are doing this tick.
 ///

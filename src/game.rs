@@ -13,7 +13,6 @@ use crate::sim::{
 };
 use std::collections::HashSet;
 use std::time::Instant;
-use crate::sim::npc::{NPC_HEIGHT, NPC_WIDTH};
 
 pub struct GamePlugin;
 
@@ -41,7 +40,6 @@ impl Plugin for GamePlugin {
                         check_winner,
                         sync_terrain_sprites,
                         show_finish_line,
-                        draw_npc_debug,
                     )
                         .run_if(in_state(AppState::InGame))
                         .run_if(resource_exists::<Match>),
@@ -616,28 +614,4 @@ fn time_presses(
             *started = None;
         }
     }
-}
-
-pub fn draw_npc_debug(game: Res<Match>, mut gizmos: Gizmos) {
-    let npc = &game.state.npc;
-
-    // yellow while wandering, red while panicking
-    let color = if npc.is_panicking() {
-        Color::srgb(1.0, 0.1, 0.1)
-    } else {
-        Color::srgb(1.0, 0.9, 0.2)
-    };
-
-    gizmos.rect_2d(
-        Isometry2d::from_translation(Vec2::new(npc.x, npc.y)),
-        Vec2::new(NPC_WIDTH, NPC_HEIGHT),
-        color,
-    );
-
-    // a line showing which way it's heading
-    gizmos.line_2d(
-        Vec2::new(npc.x, npc.y),
-        Vec2::new(npc.x + npc.dir * 30.0, npc.y),
-        color,
-    );
 }

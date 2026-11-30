@@ -11,8 +11,8 @@ use super::fighter::{FighterState, Rect};
 use super::terrain::Terrain;
 use super::{LEVEL_LEN, TICK_SECONDS, ticks};
 
-pub const NPC_WIDTH: f32 = 30.0;
-pub const NPC_HEIGHT: f32 = 60.0;
+pub const NPC_WIDTH: f32 = 36.0;
+pub const NPC_HEIGHT: f32 = 72.0;
 pub const NPC_WALK_SPEED: f32 = 90.0;
 pub const NPC_PANIC_SPEED: f32 = 280.0;
 

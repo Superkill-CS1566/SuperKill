@@ -18,6 +18,7 @@ use superkill::animation::AnimationPlugin;
 use superkill::level_select::LevelSelectPlugin;
 use superkill::health_visuals::HealthVisualsPlugin;
 use superkill::autoscroll_hud::LivesHudPlugin;
+use superkill::npc_render::NpcRenderPlugin;
 
 fn main() {
     App::new()
@@ -39,12 +40,9 @@ fn main() {
         // changed this to just add the plugins
         .add_plugins((MainMenuPlugin, CreditsPlugin, SettingsPlugin, TestPlugin, LoadingPlugin, NetworkPlugin))
         // in-game: level + fighters + camera + combat
-        .add_plugins((GamePlugin, PlayerPlugin, CameraPlugin, CombatPlugin, GameOverPlugin, WeaponPlugin, AnimationPlugin, HealthVisualsPlugin))
-        .add_plugins(ProceduralTestPlugin)
-        .add_plugins(PerlinNoiseTestPlugin)
-        .add_plugins(ProcGenPlugin)
-        .add_plugins(RecursiveTestPlugin)
-        .add_plugins(LevelSelectPlugin)
-        .add_plugins(LivesHudPlugin)
+        .add_plugins((GamePlugin, PlayerPlugin, CameraPlugin, CombatPlugin, GameOverPlugin, WeaponPlugin, AnimationPlugin, HealthVisualsPlugin,  NpcRenderPlugin, LivesHudPlugin))
+        // procedural generation plugins
+        .add_plugins((LevelSelectPlugin, ProceduralTestPlugin, PerlinNoiseTestPlugin, ProcGenPlugin, RecursiveTestPlugin))
+        .add_plugins(())
         .run();
 }
