@@ -175,7 +175,8 @@ fn sync_fighter_views(
 }
 
 // tune this to place sprite feet at platform
-const SPRITE_ANCHOR_Y: f32 = 0.0;
+const SPRITE_DROP: f32 = -10.0;
+const SPRITE_ANCHOR_Y: f32 = SPRITE_DROP / PLAYER_SPRITE_H;
 
 // keeps sprite animation in line when crouching
 fn align_player_sprite(game: Res<Match>, mut players: Query<(&FighterView, &mut Anchor)>) {

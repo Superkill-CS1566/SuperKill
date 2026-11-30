@@ -1,28 +1,30 @@
+use std::collections::HashMap;
+
 use bevy::prelude::*;
+use bevy::sprite::Anchor;
 use bevy::transform::TransformSystems;
 
 use crate::common::AppState;
 use crate::game::{GameState, Match};
 use crate::loading::despawn_with;
-use crate::player::FighterView;
-#[cfg(debug_assertions)]
-use crate::player::PlayerSide;
+use crate::player::{FighterView, PlayerSide};
 use crate::sim::fighter::MAX_HEALTH;
 
 pub struct HealthVisualsPlugin;
 
 impl Plugin for HealthVisualsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(
-            PostUpdate,
-            (spawn_health_bars, update_health_bars, tint_low_health)
-                .chain()
-                .run_if(in_state(AppState::InGame))
-                .run_if(in_state(GameState::Playing))
-                .run_if(resource_exists::<Match>)
-                .before(TransformSystems::Propagate),
-        )
-        .add_systems(OnExit(AppState::InGame), despawn_with::<HealthBar>);
+        app.init_resource::<OutlineSheets>()
+            .add_systems(
+                PostUpdate,
+                (spawn_health_bars, update_health_bars, tint_low_health, update_outlines)
+                    .chain()
+                    .run_if(in_state(AppState::InGame))
+                    .run_if(in_state(GameState::Playing))
+                    .run_if(resource_exists::<Match>)
+                    .before(TransformSystems::Propagate),
+            )
+            .add_systems(OnExit(AppState::InGame), despawn_with::<HealthBar>);
 
         #[cfg(debug_assertions)]
         app.add_systems(
@@ -37,15 +39,31 @@ impl Plugin for HealthVisualsPlugin {
 
 const BAR_WIDTH: f32 = 54.0;
 const BAR_HEIGHT: f32 = 5.0;
-const BAR_OFFSET: f32 = 16.0;
+const BAR_OFFSET: f32 = 32.0;
 const HEALTHY_COLOR: Color = Color::srgb(0.2, 0.85, 0.5);
 const LOW_COLOR: Color = Color::srgb(1.0, 0.22, 0.18);
+
+/// Each player's outline color.
+fn outline_color(side: PlayerSide) -> Color {
+    match side {
+        PlayerSide::Left => Color::srgb(0.25, 0.55, 1.0), // blue
+        PlayerSide::Right => Color::srgb(1.0, 0.3, 0.25), // red
+    }
+}
 
 #[derive(Component)]
 struct HealthBar {
     owner: Entity,
     fill: bool,
 }
+
+/// The sprite that draws a fighter's outline, as a child just behind them.
+#[derive(Component)]
+struct Outline;
+
+/// The outline version of each sprite sheet, made the first time it's shown.
+#[derive(Resource, Default)]
+struct OutlineSheets(HashMap<AssetId<Image>, Handle<Image>>);
 
 fn health_ratio(health: u8, max_health: u8) -> f32 {
     if max_health == 0 {
@@ -63,8 +81,8 @@ fn warning_color(seconds: f32) -> Color {
     Color::srgb(1.0, 0.55 + 0.2 * pulse, 0.55 + 0.2 * pulse)
 }
 
-fn spawn_health_bars(mut commands: Commands, players: Query<Entity, Added<FighterView>>) {
-    for owner in &players {
+fn spawn_health_bars(mut commands: Commands, players: Query<(Entity, &FighterView), Added<FighterView>>) {
+    for (owner, view) in &players {
         for fill in [false, true] {
             commands.spawn((
                 Sprite::from_color(
@@ -83,6 +101,22 @@ fn spawn_health_bars(mut commands: Commands, players: Query<Entity, Added<Fighte
                 HealthBar { owner, fill },
             ));
         }
+
+        // the outline: a child, so it moves with the fighter, drawn just behind
+        // them and tinted their color. Hidden until update_outlines fills it in.
+        let outline = commands
+            .spawn((
+                Sprite {
+                    color: outline_color(view.0),
+                    ..default()
+                },
+                Anchor::CENTER,
+                Transform::from_xyz(0.0, 0.0, -0.1),
+                Visibility::Hidden,
+                Outline,
+            ))
+            .id();
+        commands.entity(owner).add_child(outline);
     }
 }
 
@@ -143,6 +177,74 @@ fn tint_low_health(
             Color::WHITE
         };
     }
+}
+
+// Every frame, each outline shows exactly what its fighter shows — same frame,
+// facing, and crouch offset — but from the outline version of the sheet.
+fn update_outlines(
+    mut images: ResMut<Assets<Image>>,
+    mut sheets: ResMut<OutlineSheets>,
+    fighters: Query<(&Sprite, &Anchor, &Children), (With<FighterView>, Without<Outline>)>,
+    mut outlines: Query<(&mut Sprite, &mut Anchor, &mut Visibility), With<Outline>>,
+) {
+    for (sprite, anchor, children) in &fighters {
+        // the drawn size is the frame size, one world unit per pixel
+        let frame = sprite.custom_size.unwrap_or(Vec2::splat(100.0)).as_uvec2();
+        let Some(sheet) = outline_sheet(&mut images, &mut sheets, &sprite.image, frame) else {
+            continue; // the sheet is still loading
+        };
+        for child in children.iter() {
+            let Ok((mut outline, mut outline_anchor, mut visibility)) = outlines.get_mut(child) else {
+                continue;
+            };
+            outline.image = sheet.clone();
+            outline.texture_atlas = sprite.texture_atlas.clone();
+            outline.custom_size = sprite.custom_size;
+            outline.flip_x = sprite.flip_x;
+            *outline_anchor = anchor.clone();
+            *visibility = Visibility::Inherited;
+        }
+    }
+}
+
+// The outline version of a sheet: white on every clear pixel that touches the
+// drawing, clear everywhere else. The white gets tinted by the sprite's color.
+fn outline_sheet(
+    images: &mut Assets<Image>,
+    sheets: &mut OutlineSheets,
+    original: &Handle<Image>,
+    frame: UVec2,
+) -> Option<Handle<Image>> {
+    if let Some(sheet) = sheets.0.get(&original.id()) {
+        return Some(sheet.clone());
+    }
+    let source = images.get(original)?;
+    let (w, h) = (source.width(), source.height());
+    let (fw, fh) = (frame.x.max(1), frame.y.max(1));
+
+    // which pixels are part of the drawing, read once
+    let drawn: Vec<bool> = (0..w * h)
+        .map(|i| source.get_color_at(i % w, i / w).is_ok_and(|c| c.alpha() > 0.5))
+        .collect();
+    let is_drawn = |x: u32, y: u32| drawn[(y * w + x) as usize];
+
+    let mut outline = source.clone();
+    for y in 0..h {
+        for x in 0..w {
+            // the four neighbours, skipping any off the image or in another
+            // frame, so no frame's outline leaks into the next
+            let neighbours = [(x.wrapping_sub(1), y), (x + 1, y), (x, y.wrapping_sub(1)), (x, y + 1)];
+            let touches = neighbours.iter().any(|&(nx, ny)| {
+                nx < w && ny < h && nx / fw == x / fw && ny / fh == y / fh && is_drawn(nx, ny)
+            });
+            let color = if !is_drawn(x, y) && touches { Color::WHITE } else { Color::NONE };
+            let _ = outline.set_color_at(x, y, color);
+        }
+    }
+
+    let handle = images.add(outline);
+    sheets.0.insert(original.id(), handle.clone());
+    Some(handle)
 }
 
 // Debug: 3 and 4 flip each fighter between full and low health.
