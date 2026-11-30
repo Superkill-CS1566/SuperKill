@@ -51,7 +51,7 @@ const BLOCK_COOLDOWN_AFTER_TICKS: u16 = ticks(2.0);
 const DROP_MIN_AIR_TICKS: u16 = ticks(0.22);
 /// Safety cap on a drop's hitbox; it normally ends on landing well before this.
 const DROP_MAX_TICKS: u16 = ticks(1.5);
-const DROP_LANDING_LAG_TICKS: u16 = ticks(0.35);
+pub const DROP_LANDING_LAG_TICKS: u16 = ticks(0.6);
 pub const DROP_SPEED: f32 = -1100.0;
 
 /// The throw animation runs 6 frames of this length, and the sword leaves the
