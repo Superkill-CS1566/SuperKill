@@ -66,8 +66,6 @@ pub fn rd_generate_maze(
     for base in 0..(width) {
         // Sets the ground
         grid.set_wall(base, height + 1);
-        // Sets the roof
-        grid.set_wall(base, 0);
     }
     // Puts gaps to allow spawning
     for middle_x in (((width - 1) / 2) - 2)..(((width - 1) / 2) + 5) {
@@ -138,7 +136,6 @@ fn new_divide(
     if is_horizon == false {
         rand = rng.range(2, width - 1);
         curr_x = odd_even(rand + x, 2, width - 1, false);
-        println!("{}", curr_x);
         for curr_y in y..(y + height - 1) {
             grid.set_wall(curr_x, curr_y);
         }
