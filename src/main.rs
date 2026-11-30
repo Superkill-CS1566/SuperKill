@@ -17,6 +17,7 @@ use superkill::weapon::WeaponPlugin;
 use superkill::animation::AnimationPlugin;
 use superkill::level_select::LevelSelectPlugin;
 use superkill::health_visuals::HealthVisualsPlugin;
+use superkill::obstacles::ObstaclePlugin;
 
 fn main() {
     App::new()
@@ -39,6 +40,8 @@ fn main() {
         .add_plugins((MainMenuPlugin, CreditsPlugin, SettingsPlugin, TestPlugin, LoadingPlugin, NetworkPlugin))
         // in-game: level + fighters + camera + combat
         .add_plugins((GamePlugin, PlayerPlugin, CameraPlugin, CombatPlugin, GameOverPlugin, WeaponPlugin, AnimationPlugin, HealthVisualsPlugin))
+        // rocks and other obstacles on the noise level
+        .add_plugins(ObstaclePlugin)
         .add_plugins(ProceduralTestPlugin)
         .add_plugins(PerlinNoiseTestPlugin)
         .add_plugins(ProcGenPlugin)

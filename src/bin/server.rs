@@ -15,6 +15,7 @@ use tokio::net::UdpSocket;
 use tokio::time::interval;
 
 use superkill::protocol::{ClientMessage, ServerMessage, ONLINE_LEVEL, SERVER_PORT};
+use superkill::sim::obstacles::with_obstacles;
 use superkill::sim::{FighterState, Input, MatchState, ScrollMode, PlayerSide, Terrain, DEFAULT_SEED, TICK_SECONDS};
 
 /// A client silent this long has their fighter stand still, so a stalled
@@ -59,7 +60,8 @@ async fn main() -> io::Result<()> {
     let socket = UdpSocket::bind(("0.0.0.0", SERVER_PORT)).await?;
     println!("Server listening on port {SERVER_PORT}");
 
-    let terrain = Terrain::generate(ONLINE_LEVEL, DEFAULT_SEED);
+    // the ground plus its obstacles, placed exactly as each client places them
+    let terrain = with_obstacles(ONLINE_LEVEL, Terrain::generate(ONLINE_LEVEL, DEFAULT_SEED), DEFAULT_SEED);
     let mut game = MatchState::new(ScrollMode::Free);
     // each fighter's input for the next tick, built up from their packets
     let mut pending = [Input::default(); 2];

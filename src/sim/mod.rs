@@ -8,6 +8,7 @@
 pub mod arena;
 pub mod combat;
 pub mod fighter;
+pub mod obstacles;
 pub mod terrain;
 pub mod weapons;
 
