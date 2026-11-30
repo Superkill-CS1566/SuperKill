@@ -165,7 +165,7 @@ impl AttackType {
                 damage: 1,
                 active_ticks: ticks(0.2),
                 cooldown_ticks: ticks(0.18),
-                armed_size: (50.0, 30.0),
+                armed_size: (50.0, 60.0),
                 unarmed_size: (25.0, 16.0),
                 y_offset: -8.0,
             },
