@@ -40,6 +40,8 @@ pub const BLOCK_H: f32 = 52.0;
 
 pub const HITSTUN_TICKS: u16 = ticks(0.25);
 
+pub const KNOCKBACK_SPEED: f32 = 420.0;
+
 const BLOCK_TICKS: u16 = ticks(0.8);
 /// Before a fighter's first block, at spawn.
 const BLOCK_COOLDOWN_SPAWN_TICKS: u16 = ticks(1.5);
@@ -369,12 +371,14 @@ impl FighterState {
         self.attack_cooldown = 0;
         self.blocking = false;
         self.hitstun = 0;
+        self.knockback_vx = 0.0;
         self.attack = None;
         // clear any drop that was interrupted by dying
         self.air_ticks = 0;
         self.dropping = false;
         self.landing_lag = 0;
         self.death = None;
+        
     }
 
     // ------------------------------------------------------------ the tick
@@ -457,6 +461,14 @@ impl FighterState {
             }
         }
 
+        if self.knockback_vx != 0.0 {
+            let left = f32::from(self.hitstun + 1) / f32::from(HITSTUN_TICKS);
+            self.vx += self.knockback_vx * left.min(1.0);
+            if self.hitstun == 0 {
+                self.knockback_vx = 0.0; // the stun is over, and so is the push
+            }
+        }
+        
         // ---- moving
         self.move_and_collide(terrain);
 
@@ -466,12 +478,6 @@ impl FighterState {
             self.landing_lag = DROP_LANDING_LAG_TICKS;
         }
 
-        self.vx += self.knockback_vx;
-        self.knockback_vx = if self.knockback_vx.abs() < 5.0 {
-            0.0
-        } else {
-            self.knockback_vx * 0.92
-        };
 
         self.advance_throw();
     }
@@ -643,7 +649,7 @@ impl FighterState {
     // new method
     pub fn knock_back(&mut self, dir: f32) {
         self.hitstun = HITSTUN_TICKS;
-        self.knockback_vx = dir * 420.0;
+        self.knockback_vx = dir * KNOCKBACK_SPEED;
         self.attack = None;
         self.blocking = false;
         self.throw_ticks = None;

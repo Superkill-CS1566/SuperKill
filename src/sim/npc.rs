@@ -17,10 +17,10 @@ pub const NPC_WALK_SPEED: f32 = 90.0;
 pub const NPC_PANIC_SPEED: f32 = 280.0;
 
 /// How long the panic lasts. Another hit while panicking restarts the timer.
-const PANIC_TICKS: u16 = ticks(15.0);
+const PANIC_TICKS: u16 = ticks(10.0);
 
 const MAX_STEP_UP: f32 = 20.0;
-const MAX_STEP_DOWN: f32 = 20.0;
+const MAX_STEP_DOWN: f32 = 100.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum NpcMode {
