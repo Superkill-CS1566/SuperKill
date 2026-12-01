@@ -67,7 +67,7 @@ const WINDOW_HALF_WIDTH: f32 = ARENA_WIDTH * 1.5;
 
 // maze terrain
 const MAZE_WIDTH: usize = 39;
-const MAZE_HEIGHT: usize = 3;
+const MAZE_HEIGHT: usize = 5;
 const MAZE_TILE_SIZE: f32 = 100.0;
 /// The old `spawn_maze` always generated maze level 1.
 const MAZE_LEVEL: u32 = 1;
@@ -169,15 +169,17 @@ impl Terrain {
         let grid = rd_generate_maze(MAZE_WIDTH, MAZE_HEIGHT, seed, level);
 
         let start_x = -(grid.width() as f32 * MAZE_TILE_SIZE) / 2.0;
-        let start_y = (grid.height() as f32 * MAZE_TILE_SIZE) / 2.0 - 120.0;
+        let start_y = (grid.height() as f32 * MAZE_TILE_SIZE) / 2.0 - 129.0;
 
         let mut blocks = Vec::new();
         for (x, y, width, height) in merge_wall_tiles(&grid) {
+            let real_h = if height % 2 == 0 { height as f32 * MAZE_TILE_SIZE * 0.5}
+                else { (height + 1) as f32 * MAZE_TILE_SIZE * 0.5 };
             blocks.push(Block {
                 x: start_x + (x as f32 * MAZE_TILE_SIZE) + (width as f32 * MAZE_TILE_SIZE) / 2.0,
-                y: start_y - (y as f32 * MAZE_TILE_SIZE) - (height as f32 * MAZE_TILE_SIZE) / 2.0,
+                y: start_y - (y as f32 * MAZE_TILE_SIZE) + real_h / 2.0,
                 width: width as f32 * MAZE_TILE_SIZE,
-                height: height as f32 * MAZE_TILE_SIZE,
+                height: real_h,
             });
         }
         Self {
@@ -278,8 +280,12 @@ fn merge_wall_tiles(grid: &MazeGrid) -> Vec<(usize, usize, usize, usize)> {
                     visited[y + dy][x + dx] = true;
                 }
             }
+            let mut final_y = y;
+            if y != 0 {
+                final_y = y - 1 + rect_height;
+            }
 
-            rectangles.push((x, y, rect_width, rect_height));
+            rectangles.push((x, final_y, rect_width, rect_height));
         }
     }
 

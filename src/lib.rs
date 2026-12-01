@@ -13,6 +13,7 @@ pub mod health_visuals;
 pub mod level_select;
 pub mod loading;
 pub mod main_menu;
+pub mod music;
 pub mod network;
 pub mod obstacles;
 pub mod perlin_noise;

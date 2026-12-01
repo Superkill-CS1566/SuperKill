@@ -17,6 +17,7 @@ use superkill::weapon::WeaponPlugin;
 use superkill::animation::AnimationPlugin;
 use superkill::level_select::LevelSelectPlugin;
 use superkill::health_visuals::HealthVisualsPlugin;
+use superkill::music::BackgroundMusicPlugin;
 use superkill::obstacles::ObstaclePlugin;
 
 fn main() {
@@ -47,5 +48,6 @@ fn main() {
         .add_plugins(ProcGenPlugin)
         .add_plugins(RecursiveTestPlugin)
         .add_plugins(LevelSelectPlugin)
+        .add_plugins(BackgroundMusicPlugin)
         .run();
 }
