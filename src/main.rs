@@ -19,6 +19,8 @@ use superkill::level_select::LevelSelectPlugin;
 use superkill::health_visuals::HealthVisualsPlugin;
 use superkill::music::BackgroundMusicPlugin;
 use superkill::obstacles::ObstaclePlugin;
+use superkill::autoscroll_hud::LivesHudPlugin;
+use superkill::npc_render::NpcRenderPlugin;
 
 fn main() {
     App::new()
@@ -41,6 +43,7 @@ fn main() {
         .add_plugins((MainMenuPlugin, CreditsPlugin, SettingsPlugin, TestPlugin, LoadingPlugin, NetworkPlugin))
         // in-game: level + fighters + camera + combat
         .add_plugins((GamePlugin, PlayerPlugin, CameraPlugin, CombatPlugin, GameOverPlugin, WeaponPlugin, AnimationPlugin, HealthVisualsPlugin))
+        .add_plugins((NpcRenderPlugin, LivesHudPlugin))
         // rocks and other obstacles on the noise level
         .add_plugins(ObstaclePlugin)
         .add_plugins(ProceduralTestPlugin)

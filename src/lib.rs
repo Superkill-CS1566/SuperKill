@@ -30,3 +30,5 @@ pub mod sim;
 pub mod simplerng;
 pub mod test;
 pub mod weapon;
+pub mod autoscroll_hud;
+pub mod npc_render;
