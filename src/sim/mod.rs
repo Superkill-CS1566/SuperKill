@@ -8,6 +8,7 @@
 pub mod arena;
 pub mod combat;
 pub mod fighter;
+pub mod obstacles;
 pub mod terrain;
 pub mod weapons;
 
@@ -88,6 +89,10 @@ pub struct MatchState {
     pub arena_center: f32,
     pub winner: Option<PlayerSide>,
 
+    // Carry the server's measured delay through a throw's wind-up.
+    #[serde(skip)]
+    pub throw_rewind_ticks: [u32; 2],
+
     /// Gives swords and ground weapons stable ids, so the view — and later the
     /// network — can tell which one is which from tick to tick.
     next_object_id: u32,
@@ -113,6 +118,7 @@ impl MatchState {
             screen_changed_this_tick: false,
             arena_center: 0.0,
             winner: None,
+            throw_rewind_ticks: [0; 2],
             next_object_id: 0,
         }
     }
@@ -125,26 +131,58 @@ impl MatchState {
         self.winner.is_some()
     }
 
-    /// Advance the whole match by one tick. `inputs` is indexed like
-    /// `fighters`: left fighter first.
+    // Keep local play and client prediction on the ordinary, unrewound path.
     pub fn step(&mut self, inputs: [Input; 2], terrain: &Terrain) {
+        self.step_with_melee_rewind(inputs, terrain, [None, None]);
+    }
+
+    // Preserve the melee-only entry point for existing callers.
+    pub fn step_with_melee_rewind(
+        &mut self,
+        inputs: [Input; 2],
+        terrain: &Terrain,
+        rewound_defenders: [Option<FighterState>; 2],
+    ) {
+        self.step_with_combat_rewind(inputs, terrain, rewound_defenders, &[]);
+    }
+
+    // Check new melee attacks and flying swords against selected past defenders.
+    pub fn step_with_combat_rewind(
+        &mut self,
+        inputs: [Input; 2],
+        terrain: &Terrain,
+        rewound_defenders: [Option<FighterState>; 2],
+        rewound_sword_targets: &[(u32, FighterState)],
+    ) {
         if self.is_over() {
             return;
         }
+
         self.tick += 1;
         self.screen_changed_this_tick = false;
+        let attacks_before = [self.fighters[0].attack, self.fighters[1].attack];
 
-        // 1. each fighter, from their own input alone
+        // Advance both fighters before deciding whether either started a new attack.
         for index in 0..2 {
             self.fighters[index].step(&inputs[index], terrain);
         }
 
-        // 2. everything between fighters, collecting kills as they happen
-        let mut kills = Vec::new();
-        combat::resolve_melee(&mut self.fighters, &mut kills);
-        weapons::step(self, &inputs, terrain, &mut kills);
+        // Apply rewind only on the first step of a newly started swing.
+        let melee_targets = std::array::from_fn(|index| {
+            if inputs[index].attack
+                && attacks_before[index].is_none()
+                && self.fighters[index].attack.is_some()
+            {
+                rewound_defenders[index].as_ref()
+            } else {
+                None
+            }
+        });
 
-        // 3. deaths, priority, screens, the crush edge, and respawns
+        // Resolve combat and arena changes against the current authoritative match.
+        let mut kills = Vec::new();
+        combat::resolve_melee(&mut self.fighters, &mut kills, melee_targets);
+        weapons::step(self, &inputs, terrain, &mut kills, rewound_sword_targets);
         arena::step(self, &kills);
     }
 

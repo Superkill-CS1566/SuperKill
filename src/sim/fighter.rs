@@ -13,10 +13,10 @@ use super::{ticks, Input, GROUND_THICKNESS, GROUND_Y, LEVEL_LEN, TICK_SECONDS};
 // ---------------------------------------------------------------- body
 
 pub const PLAYER_WIDTH: f32 = 30.0;
-pub const PLAYER_HEIGHT: f32 = 95.0;
+pub const PLAYER_HEIGHT: f32 = 70.0;
 pub const CROUCH_HEIGHT: f32 = 35.0;
 pub const PLAYER_SPEED: f32 = 320.0;
-pub const JUMP_FORCE: f32 = 620.0;
+pub const JUMP_FORCE: f32 = 720.0;
 pub const MAX_HEALTH: u8 = 2;
 
 const GRAVITY: f32 = 1800.0;
@@ -40,7 +40,7 @@ pub const BLOCK_H: f32 = 52.0;
 
 pub const HITSTUN_TICKS: u16 = ticks(0.25);
 
-const BLOCK_TICKS: u16 = ticks(0.6);
+const BLOCK_TICKS: u16 = ticks(0.8);
 /// Before a fighter's first block, at spawn.
 const BLOCK_COOLDOWN_SPAWN_TICKS: u16 = ticks(1.5);
 /// After each block ends. The old code hard-coded 2.0 here while using
@@ -51,7 +51,7 @@ const BLOCK_COOLDOWN_AFTER_TICKS: u16 = ticks(2.0);
 const DROP_MIN_AIR_TICKS: u16 = ticks(0.22);
 /// Safety cap on a drop's hitbox; it normally ends on landing well before this.
 const DROP_MAX_TICKS: u16 = ticks(1.5);
-const DROP_LANDING_LAG_TICKS: u16 = ticks(0.35);
+pub const DROP_LANDING_LAG_TICKS: u16 = ticks(0.6);
 pub const DROP_SPEED: f32 = -1100.0;
 
 /// The throw animation runs 6 frames of this length, and the sword leaves the
@@ -147,26 +147,26 @@ impl AttackType {
         match self {
             AttackType::Standing => AttackSpec {
                 damage: 1,
-                active_ticks: ticks(0.18),
+                active_ticks: ticks(0.3),
                 cooldown_ticks: ticks(0.30),
-                armed_size: (55.0, 20.0),
-                unarmed_size: (28.0, 20.0),
+                armed_size: (50.0, 20.0),
+                unarmed_size: (25.0, 20.0),
                 y_offset: 15.0,
             },
             AttackType::Jumping => AttackSpec {
                 damage: 2,
                 active_ticks: DROP_MAX_TICKS,
                 cooldown_ticks: ticks(0.50),
-                armed_size: (60.0, 50.0),
+                armed_size: (80.0, 50.0),
                 unarmed_size: (36.0, 30.0),
                 y_offset: -25.0,
             },
             AttackType::Crouching => AttackSpec {
                 damage: 1,
-                active_ticks: ticks(0.10),
+                active_ticks: ticks(0.2),
                 cooldown_ticks: ticks(0.18),
-                armed_size: (70.0, 16.0),
-                unarmed_size: (35.0, 16.0),
+                armed_size: (50.0, 60.0),
+                unarmed_size: (25.0, 16.0),
                 y_offset: -8.0,
             },
         }

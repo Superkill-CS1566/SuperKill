@@ -21,13 +21,23 @@ enum Outcome {
     Hit(u8),
 }
 
-/// Resolve each fighter's attack against the other.
-pub fn resolve_melee(fighters: &mut [FighterState; 2], kills: &mut Vec<Kill>) {
-    // Both directions are judged on the state from before either hit lands —
-    // that's what makes a simultaneous exchange damage both fighters.
+// Judge each swing against its selected defender before applying either result.
+pub fn resolve_melee(
+    fighters: &mut [FighterState; 2],
+    kills: &mut Vec<Kill>,
+    rewound_defenders: [Option<&FighterState>; 2],
+) {
     let outcomes = [
-        outcome(&fighters[0], &fighters[1]),
-        outcome(&fighters[1], &fighters[0]),
+        outcome(
+            &fighters[0],
+            &fighters[1],
+            rewound_defenders[0].unwrap_or(&fighters[1]),
+        ),
+        outcome(
+            &fighters[1],
+            &fighters[0],
+            rewound_defenders[1].unwrap_or(&fighters[0]),
+        ),
     ];
 
     for attacker_index in 0..2 {
@@ -63,29 +73,41 @@ pub fn resolve_melee(fighters: &mut [FighterState; 2], kills: &mut Vec<Kill>) {
     }
 }
 
-fn outcome(attacker: &FighterState, defender: &FighterState) -> Outcome {
-    if attacker.is_dead() || defender.is_dead() || attacker.attack_has_hit {
+// Use past geometry and blocking while requiring both fighters to be alive now.
+fn outcome(
+    attacker: &FighterState,
+    current_defender: &FighterState,
+    target: &FighterState,
+) -> Outcome {
+    if attacker.is_dead()
+        || current_defender.is_dead()
+        || target.is_dead()
+        || attacker.attack_has_hit
+    {
         return Outcome::Miss;
     }
+
     let (Some(attack), Some(hitbox)) = (attacker.attack, attacker.attack_hitbox()) else {
         return Outcome::Miss;
     };
 
-    if !hitbox.overlaps(&defender.body()) {
+    if !hitbox.overlaps(&target.body()) {
         return Outcome::Miss;
     }
 
-    // standing swing passes over a crouching player
-    if attack == AttackType::Standing && defender.crouching {
+    if attack == AttackType::Standing && target.crouching {
         return Outcome::Miss;
     }
 
-    // A block stops anything coming at the side the defender is facing, and
-    // nothing from behind.
-    let from_front = (attacker.x - defender.x) * defender.facing > 0.0;
-    if defender.blocking && from_front {
-        return Outcome::Blocked;
-    }
+    // A block succeeds if it faced the swing in the past or on this server tick.
+    let blocked_then =
+        target.blocking && (attacker.x - target.x) * target.facing > 0.0;
+    let blocked_now = current_defender.blocking
+        && (attacker.x - current_defender.x) * current_defender.facing > 0.0;
 
-    Outcome::Hit(attack.spec().damage)
+    if blocked_then || blocked_now {
+        Outcome::Blocked
+    } else {
+        Outcome::Hit(attack.spec().damage)
+    }
 }

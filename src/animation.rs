@@ -4,7 +4,7 @@ use crate::common::AppState;
 use crate::game::{GameState, Match};
 use crate::loading::LoadingAssets;
 use crate::player::FighterView;
-use crate::sim::fighter::THROW_FRAME_SECONDS;
+use crate::sim::fighter::{DROP_LANDING_LAG_TICKS, THROW_FRAME_SECONDS};
 use crate::sim::AttackType;
 
 pub struct AnimationPlugin;
@@ -27,6 +27,8 @@ impl Plugin for AnimationPlugin {
 pub struct Sheet {
     image: Handle<Image>,
     layout: Handle<TextureAtlasLayout>,
+    /// How big one frame is drawn: its cell size, one world unit per pixel.
+    size: Vec2,
 }
 
 #[derive(Resource)]
@@ -36,15 +38,20 @@ pub struct PlayerSheets {
     crouch: Sheet,
     jump: Sheet,
     throw: Sheet,
-    attack_high: Sheet,
-    attack_mid: Sheet,
-    attack_low: Sheet,
+    drop_attack: Sheet,
+    standing_attack: Sheet,
+    crouching_attack: Sheet,
+    block: Sheet,
+    crouch_block: Sheet,
 }
 
-/// Cell size shared by every player sheet. Must divide each PNG's width
-/// exactly or frames drift sideways during playback.
+/// Cell size of most player sheets. Must divide each PNG's width exactly or
+/// frames drift sideways during playback.
 const PLAYER_CELL_W: u32 = 100;
 const PLAYER_CELL_H: u32 = 100;
+/// The standing stab reaches further than 100 pixels allow, so its frames are
+/// wider, with the character centered in each so the body stays put.
+const STANDING_ATTACK_CELL_W: u32 = 200;
 
 /// How large the character is drawn, in world units. Keep the same ratio as
 /// the cell above. The collision box doesn't change with this.
@@ -57,28 +64,31 @@ fn load_player_sheets(
     mut layouts: ResMut<Assets<TextureAtlasLayout>>,
     mut loading_assets: ResMut<LoadingAssets>,
 ) {
-    let mut sheet = |path: &str, frames: u32| -> Sheet {
+    let mut sheet = |path: &str, frames: u32, width: u32| -> Sheet {
         let image: Handle<Image> = asset_server.load(path.to_string());
         loading_assets.0.push(image.clone().untyped());
         let layout = layouts.add(TextureAtlasLayout::from_grid(
-            UVec2::new(PLAYER_CELL_W, PLAYER_CELL_H),
+            UVec2::new(width, PLAYER_CELL_H),
             frames,
             1,
             None,
             None,
         ));
-        Sheet { image, layout }
+        let size = Vec2::new(width as f32, PLAYER_CELL_H as f32);
+        Sheet { image, layout, size }
     };
 
     commands.insert_resource(PlayerSheets {
-        idle: sheet("sprites/player/player_standing.png", 4),
-        run: sheet("sprites/player/player_running.png", 8),
-        crouch: sheet("sprites/player/player_crouching.png", 4),
-        jump: sheet("sprites/player/player_jumping.png", 6),
-        throw: sheet("sprites/player/player_throwing.png", 6),
-        attack_high: sheet("sprites/player/attack_high.png", 6),
-        attack_mid: sheet("sprites/player/attack_mid.png", 6),
-        attack_low: sheet("sprites/player/attack_low.png", 6),
+        idle: sheet("sprites/player/player_standing.png", 4, PLAYER_CELL_W),
+        run: sheet("sprites/player/player_running.png", 8, PLAYER_CELL_W),
+        crouch: sheet("sprites/player/player_crouching.png", 4, PLAYER_CELL_W),
+        jump: sheet("sprites/player/player_jumping.png", 6, PLAYER_CELL_W),
+        throw: sheet("sprites/player/player_throwing.png", 6, PLAYER_CELL_W),
+        drop_attack: sheet("sprites/player/jumping_attack.png", 6, PLAYER_CELL_W),
+        standing_attack: sheet("sprites/player/standing_attack.png", 6, STANDING_ATTACK_CELL_W),
+        crouching_attack: sheet("sprites/player/crouching_attack.png", 6, PLAYER_CELL_W),
+        block: sheet("sprites/player/standing_block.png", 4, PLAYER_CELL_W),
+        crouch_block: sheet("sprites/player/crouching_block.png", 4, PLAYER_CELL_W),
     });
 }
 
@@ -96,12 +106,20 @@ pub enum AnimState {
     /// The two landing frames at the end of the jump sheet.
     Land,
     Throw,
-    /// Standing swing, attack_mid sheet.
+    /// Standing swing, standing_attack sheet.
     StandingAttack,
-    /// Crouching swing, attack_low sheet.
+    /// Crouching swing, crouching_attack sheet.
     CrouchAttack,
-    /// Drop attack, attack_high sheet.
+    /// Drop attack, in the air: the first three frames of the drop sheet,
+    /// holding the last one until the fighter lands.
     DropAttack,
+    /// Landing from a drop: the last three frames of the drop sheet, spread
+    /// over the landing stun so they end exactly when it does.
+    DropLand,
+    /// Raising the guard while standing, then holding it.
+    Block,
+    /// The same, while crouching.
+    CrouchBlock,
 }
 
 enum LoopMode {
@@ -125,7 +143,10 @@ impl AnimState {
             AnimState::Jump => (0, 3),
             AnimState::Land => (4, 5),
             AnimState::Throw => (0, 5),
-            AnimState::StandingAttack | AnimState::CrouchAttack | AnimState::DropAttack => (0, 5),
+            AnimState::StandingAttack | AnimState::CrouchAttack => (0, 5),
+            AnimState::DropAttack => (0, 2),
+            AnimState::DropLand => (3, 5),
+            AnimState::Block | AnimState::CrouchBlock => (0, 3),
         }
     }
 
@@ -139,22 +160,24 @@ impl AnimState {
             AnimState::Land => 0.07,
             // must match the simulation's throw, or the sword leaves on the wrong frame
             AnimState::Throw => THROW_FRAME_SECONDS,
-            // match combat durations so the swing ends when the hitbox does
-            AnimState::StandingAttack => 0.03,
-            AnimState::CrouchAttack => 0.0167,
             AnimState::DropAttack => 0.05,
+            // not used: these follow the fighter's own timers, in advance_anim
+            AnimState::StandingAttack | AnimState::CrouchAttack | AnimState::DropLand => 0.05,
+            // the guard is up within about 0.2 s of a 0.6 s block
+            AnimState::Block | AnimState::CrouchBlock => 0.05,
         }
     }
 
     fn loop_mode(self) -> LoopMode {
         match self {
             AnimState::Idle | AnimState::Run | AnimState::Crouch => LoopMode::Repeat,
-            AnimState::Jump => LoopMode::HoldLast,
+            // a block raises the guard, then holds it until the block ends
+            AnimState::Jump | AnimState::Block | AnimState::CrouchBlock => LoopMode::HoldLast,
             AnimState::CrouchExit => LoopMode::OnceReverse,
             AnimState::Land | AnimState::Throw => LoopMode::Once,
-            AnimState::StandingAttack | AnimState::CrouchAttack | AnimState::DropAttack => {
-                LoopMode::Once
-            }
+            AnimState::StandingAttack | AnimState::CrouchAttack => LoopMode::Once,
+            // the swing comes down, then holds until the fighter lands
+            AnimState::DropAttack | AnimState::DropLand => LoopMode::HoldLast,
         }
     }
 
@@ -162,12 +185,7 @@ impl AnimState {
     fn locks(self) -> bool {
         matches!(
             self,
-            AnimState::CrouchExit
-                | AnimState::Land
-                | AnimState::Throw
-                | AnimState::StandingAttack
-                | AnimState::CrouchAttack
-                | AnimState::DropAttack
+            AnimState::CrouchExit | AnimState::Land | AnimState::Throw
         )
     }
 
@@ -178,10 +196,16 @@ impl AnimState {
             AnimState::Crouch | AnimState::CrouchExit => &sheets.crouch,
             AnimState::Jump | AnimState::Land => &sheets.jump,
             AnimState::Throw => &sheets.throw,
-            AnimState::StandingAttack => &sheets.attack_mid,
-            AnimState::CrouchAttack => &sheets.attack_low,
-            AnimState::DropAttack => &sheets.attack_high,
+            AnimState::StandingAttack => &sheets.standing_attack,
+            AnimState::CrouchAttack => &sheets.crouching_attack,
+            AnimState::DropAttack | AnimState::DropLand => &sheets.drop_attack,
+            AnimState::Block => &sheets.block,
+            AnimState::CrouchBlock => &sheets.crouch_block,
         }
+    }
+
+    fn is_block(self) -> bool {
+        matches!(self, AnimState::Block | AnimState::CrouchBlock)
     }
 }
 
@@ -240,7 +264,12 @@ fn pick_anim_state(
             }
         }
 
-        let next = if let Some(attack) = fighter.attack {
+        // Landing lag only ever comes from a drop, so it means "landing from a
+        // drop." Checked first: on the tick a drop lands, the attack itself
+        // hasn't ended yet.
+        let next = if fighter.landing_lag > 0 {
+            AnimState::DropLand
+        } else if let Some(attack) = fighter.attack {
             match attack {
                 AttackType::Standing => AnimState::StandingAttack,
                 AttackType::Crouching => AnimState::CrouchAttack,
@@ -248,13 +277,21 @@ fn pick_anim_state(
             }
         } else if fighter.throw_ticks.is_some() {
             AnimState::Throw
+        } else if fighter.blocking {
+            // checked before jumping and crouching, so a block shows in the
+            // air too, and crouching picks the crouched version
+            if fighter.crouching {
+                AnimState::CrouchBlock
+            } else {
+                AnimState::Block
+            }
         } else if !fighter.grounded {
             AnimState::Jump
         } else if fighter.crouching {
             AnimState::Crouch
         } else if previous == AnimState::Jump {
             AnimState::Land
-        } else if previous == AnimState::Crouch {
+        } else if matches!(previous, AnimState::Crouch | AnimState::CrouchBlock) {
             AnimState::CrouchExit
         } else if fighter.vx != 0.0 {
             AnimState::Run
@@ -279,9 +316,14 @@ fn pick_anim_state(
             anim.resume = None;
         }
 
+        // crouching or standing up mid-block: the guard is already raised,
+        // so go straight to the held frame instead of raising it again
+        let guard_already_up = previous.is_block() && next.is_block();
+
         let (first, last) = next.range();
         anim.frame = match resumed {
             Some(frame) => frame,
+            None if guard_already_up => last,
             None => match next.loop_mode() {
                 LoopMode::OnceReverse => last,
                 _ => first,
@@ -293,6 +335,8 @@ fn pick_anim_state(
 
         let sheet = next.sheet(&sheets);
         sprite.image = sheet.image.clone();
+        // wider sheets are drawn wider, so their pixels stay the same size
+        sprite.custom_size = Some(sheet.size);
         sprite.texture_atlas = Some(TextureAtlas {
             layout: sheet.layout.clone(),
             index: anim.frame,
@@ -307,8 +351,32 @@ fn advance_anim(
     mut players: Query<(&FighterView, &mut PlayerAnim, &mut Sprite)>,
 ) {
     for (view, mut anim, mut sprite) in &mut players {
+        let fighter = game.state.fighter(view.0);
         // sheets are drawn facing right
-        sprite.flip_x = game.state.fighter(view.0).facing < 0.0;
+        sprite.flip_x = fighter.facing < 0.0;
+
+        // Some animations are timed by the fighter's own countdowns instead of
+        // a clock, so they always line up with the simulation exactly — online
+        // too. Each pairs what's left of the countdown with its full length.
+        let countdown = match anim.state {
+            // the swings fill the time their hitbox is out
+            AnimState::StandingAttack => {
+                Some((fighter.attack_ticks, AttackType::Standing.spec().active_ticks))
+            }
+            AnimState::CrouchAttack => {
+                Some((fighter.attack_ticks, AttackType::Crouching.spec().active_ticks))
+            }
+            // the landing frames fill the landing stun
+            AnimState::DropLand => Some((fighter.landing_lag, DROP_LANDING_LAG_TICKS)),
+            _ => None,
+        };
+        if let Some((left, total)) = countdown {
+            anim.frame = frame_for(anim.state, left, total);
+            if let Some(atlas) = &mut sprite.texture_atlas {
+                atlas.index = anim.frame;
+            }
+            continue;
+        }
 
         if anim.finished {
             continue;
@@ -344,4 +412,15 @@ fn advance_anim(
             atlas.index = anim.frame;
         }
     }
+}
+
+// Which frame of `state` to show, given how many ticks of a countdown are left
+// out of its full length. The countdown is split evenly between the frames:
+// an 11-tick standing swing over 6 frames shows each for about 2 ticks.
+fn frame_for(state: AnimState, left: u16, total: u16) -> usize {
+    let (first, last) = state.range();
+    let frames = last - first + 1;
+    let total = (total as usize).max(1);
+    let elapsed = total.saturating_sub(left as usize);
+    first + (elapsed * frames / total).min(frames - 1)
 }

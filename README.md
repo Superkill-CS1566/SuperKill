@@ -87,12 +87,12 @@ Levels are built from preset assets (NPCs, weapons, obstacles). There are a few 
 	* Implement client-side prediction and interpolation to improve multiplayer responsiveness. 
 	* Implement server-side rewind for latency compensation during attacks and blocks.
 
-* 35%: Procedural generation for in-between screens.
+* 20%: Procedural generation for in-between screens.
 	* Generate playable in-between screens using RD maze generation and Perlin Noise terrain generation. 
 	* Procedurally place obstacles, weapons, NPCs, and other level objects without blocking required player paths. 
 	* Ensure generated levels remain traversable in both directions.
 
-* 25%: The game is playable from start to end with no major issues.
+* 20%: The game is playable from start to end with no major issues.
 	* Players can start a match, fight through multiple screens, and reach their respective final end screens. 
 	* Core mechanics, multiplayer, screen progression, and procedural generation work together without major gameplay-breaking issues.
 

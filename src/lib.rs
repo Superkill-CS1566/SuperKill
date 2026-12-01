@@ -15,6 +15,7 @@ pub mod loading;
 pub mod main_menu;
 pub mod music;
 pub mod network;
+pub mod obstacles;
 pub mod perlin_noise;
 pub mod perlin_noise_test;
 pub mod player;

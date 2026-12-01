@@ -291,7 +291,7 @@ mod tests {
     fn rd_every_floor_tile_is_connected() {
         let grid = rd_generate_maze(21, 13, 11, 1);
         let mut visited = HashSet::new();
-        let mut queue = VecDeque::from([(1_usize, 0_usize)]);
+        let mut queue = VecDeque::from([(1_usize, 1_usize)]);
 
         while let Some((x, y)) = queue.pop_front() {
             if !visited.insert((x, y)) {
