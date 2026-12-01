@@ -22,9 +22,9 @@ impl Plugin for BackgroundMusicPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, (load_background_music, start_menu_music))
             .add_systems(OnEnter(AppState::Loading), despawn_with::<MMusic>)
-            .add_systems(OnEnter(AppState::MainMenu), start_menu_music)
             .add_systems(OnEnter(AppState::InGame), start_background_music)
-            .add_systems(OnExit(AppState::InGame), despawn_with::<BGMusic>);
+            .add_systems(OnExit(AppState::InGame), despawn_with::<BGMusic>)
+            .add_systems(OnExit(AppState::GameOver), start_menu_music);
     }
 }
 

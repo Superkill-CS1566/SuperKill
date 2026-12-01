@@ -64,6 +64,8 @@ pub fn rd_generate_maze(
     let is_horizon = false;
     new_divide(&mut grid, &mut rng, 1, 1, width + 1, height + 1, is_horizon);
     for base in 0..(width) {
+        // Sets the roof, shouldn't be visible, but should prevent player from going above screen
+        grid.set_wall(base, 1);
         // Sets the ground
         grid.set_wall(base, height + 1);
     }
