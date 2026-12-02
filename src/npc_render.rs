@@ -96,12 +96,11 @@ fn load_npc_atlas(
     mut layouts: ResMut<Assets<TextureAtlasLayout>>,
 ) {
     // nearest-neighbour sampling, so the pixel art stays crisp
-    let image: Handle<Image> = asset_server.load_with_settings(
-        ATLAS_PATH,
+    let image: Handle<Image> = asset_server.load_builder().with_settings(
         |settings: &mut ImageLoaderSettings| {
             settings.sampler = ImageSampler::nearest();
-        },
-    );
+        }
+    ).load(ATLAS_PATH);
     loading_assets.0.push(image.clone().untyped()); // loading screen waits for it
 
     let layout = layouts.add(TextureAtlasLayout::from_grid(
